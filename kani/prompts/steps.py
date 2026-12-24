@@ -103,7 +103,7 @@ class MergeConsecutive(FilterMixin, PipelineStep):
         return out
 
     def explain(self) -> str:
-        if self.sep:
+        if self.sep is not None:
             how = f"by inserting {self.sep!r} between them"
         else:
             how = "by calling the given function"
@@ -131,7 +131,7 @@ class MergeConsecutive(FilterMixin, PipelineStep):
             raise ValueError("At least one message must be supplied to merge")
 
         # if we're doing sep and only have 1 message, just ignore it and return it unchanged
-        if self.sep and len(msgs) == 1:
+        if self.sep is not None and len(msgs) == 1:
             return msgs[0]
 
         has_parts = any(isinstance(m.content, list) for m in msgs)
@@ -144,16 +144,17 @@ class MergeConsecutive(FilterMixin, PipelineStep):
             out_msg.tool_calls = list(itertools.chain.from_iterable(m.tool_calls or [] for m in msgs))
 
         # SEP
-        if self.sep:
+        if self.sep is not None:
             # all text: replace the first message and return it
             if not has_parts:
                 out_msg.content = self.sep.join(m.content or "" for m in msgs)
                 return out_msg
 
             # otherwise, build up a list, inserting sep between each
-            out_msg.content = out_msg.parts
+            out_msg.content = list(out_msg.parts)
             for msg in msgs[1:]:
-                out_msg.content.append(self.sep)
+                if self.sep:
+                    out_msg.content.append(self.sep)
                 out_msg.content.extend(msg.parts)
         # JOINER
         else:
@@ -175,7 +176,9 @@ class FunctionCallFmt(PipelineStep):
                 continue
 
             # call the func on each tc
-            tc_fmt = (fmt for tc in msg.tool_calls if (fmt := self.func(tc)) is not None)
+            tc_fmt = [fmt for tc in msg.tool_calls if (fmt := self.func(tc)) is not None]
+            if not tc_fmt:
+                continue
             # join and append to the message
             tc_content = self.sep.join(tc_fmt)
             _wrap_content_inplace(msg, prefix=None, suffix=f"{self.prefix}{tc_content}{self.suffix}")
@@ -441,7 +444,4 @@ def _wrap_content_inplace(msg: PipelineMsgT, prefix: str | None, suffix: str | N
         msg.content = f"{prefix or ''}{msg.content or ''}{suffix or ''}"
     # list
     else:
-        if prefix:
-            msg.content.insert(0, prefix)
-        if suffix:
-            msg.content.append(suffix)
+        msg.content = ([prefix] if prefix else []) + msg.content + ([suffix] if suffix else [])
